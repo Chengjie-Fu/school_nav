@@ -44,7 +44,7 @@
           </div>
         </div>
 
-        <form class="search-form" @submit.prevent="handleSearch">
+        <form class="search-form" @submit.prevent="handleSearchDirect">
           <input
             v-model.trim="searchKeyword"
             type="text"
@@ -58,6 +58,7 @@
         <section class="answer-card">
           <p class="answer-label">回答栏</p>
           <p class="answer-text">{{ searchSummary }}</p>
+          <p v-if="searchModel" class="answer-meta">当前模型：{{ searchModel }}</p>
         </section>
 
         <div class="result-grid">
@@ -138,6 +139,7 @@ import {
   getAssetUrl,
   recommendationAPI,
   servicesAPI,
+  voiceAPI,
   virtualGuideAPI
 } from '@/api/client';
 
@@ -150,6 +152,7 @@ const recommendedAttractions = ref([]);
 const searchResults = ref([]);
 const searchKeyword = ref('');
 const searchSummary = ref('输入一个地点或服务关键词，右侧会给出定位建议和简短回答。');
+const searchModel = ref('');
 const selectedAttraction = ref(null);
 const use3DGuide = ref(false);
 const guideText = ref('');
@@ -185,6 +188,22 @@ function getTypeLabel(type) {
     parking: '停车',
     dormitory: '宿舍'
   }[type] || '服务';
+}
+
+async function generateSearchAnswer(keyword) {
+  const response = await voiceAPI.chat({
+    systemPrompt:
+      '你是一个通用中文 AI 助手。请直接回答用户问题，不要把自己限制为校园助手。' +
+      '回答保持真实、清晰、简洁。如果用户问你当前模型，可以如实说明当前接入的是 DeepSeek 系列模型。',
+    message: keyword
+  });
+
+  if (!response.success || !response.data?.reply) {
+    throw new Error(response.error || 'AI 回答生成失败');
+  }
+
+  searchModel.value = response.data?.model || '';
+  return response.data.reply.trim();
 }
 
 function buildInfoWindow(item) {
@@ -410,7 +429,7 @@ async function focusSearchItem(item) {
   highlightItem(item, true);
 }
 
-async function handleSearch() {
+async function legacyHandleSearch() {
   const keyword = searchKeyword.value.trim();
   if (!keyword) {
     searchSummary.value = '请输入关键词，例如“图书馆”“北门停车场”或“新生2号宿舍”。';
@@ -443,6 +462,105 @@ async function handleSearch() {
     console.error('搜索失败', error);
     searchResults.value = [];
     searchSummary.value = '搜索失败，请确认后端服务已启动。';
+  } finally {
+    searchLoading.value = false;
+  }
+}
+
+async function handleSearch() {
+  const keyword = searchKeyword.value.trim();
+  if (!keyword) {
+    searchSummary.value = '请输入关键词，例如“图书馆”“北门停车场”或“新生2号宿舍”。';
+    searchResults.value = [];
+    return;
+  }
+
+  searchLoading.value = true;
+  try {
+    searchSummary.value = '正在检索校园数据并生成回答...';
+
+    const response = await servicesAPI.search({
+      keyword,
+      type: 'all',
+      limit: 8
+    });
+
+    if (response.success) {
+      const items = response.data?.all || [];
+      const fallbackSummary =
+        response.summary ||
+        `已为你检索“${keyword}”，共找到 ${items.length} 条可用结果。`;
+
+      searchResults.value = items;
+
+      try {
+        searchSummary.value = await generateSearchAnswer(keyword, items, fallbackSummary);
+      } catch (aiError) {
+        console.error('AI 回答生成失败', aiError);
+        searchSummary.value = `${fallbackSummary} 当前 AI 回答不可用，已为你展示本地检索结果。`;
+      }
+
+      if (items.length) {
+        await focusSearchItem(items[0]);
+      }
+    } else {
+      searchResults.value = [];
+      searchSummary.value = response.error || '没有找到匹配内容。';
+    }
+  } catch (error) {
+    console.error('搜索失败', error);
+    searchResults.value = [];
+    searchSummary.value = '搜索失败，请确认后端服务已启动，且大模型接口可访问。';
+  } finally {
+    searchLoading.value = false;
+  }
+}
+
+async function handleSearchDirect() {
+  const keyword = searchKeyword.value.trim();
+  if (!keyword) {
+    searchSummary.value = '请输入你的问题，我会直接发给大模型。';
+    searchResults.value = [];
+    searchModel.value = '';
+    return;
+  }
+
+  searchLoading.value = true;
+  try {
+    searchSummary.value = '正在向大模型提问...';
+    searchModel.value = '';
+
+    const [aiResult, localSearchResult] = await Promise.allSettled([
+      generateSearchAnswer(keyword),
+      servicesAPI.search({
+        keyword,
+        type: 'all',
+        limit: 8
+      })
+    ]);
+
+    if (aiResult.status === 'fulfilled') {
+      searchSummary.value = aiResult.value;
+    } else {
+      console.error('AI 回答生成失败', aiResult.reason);
+      searchSummary.value = '大模型暂时不可用，请稍后再试。';
+    }
+
+    if (localSearchResult.status === 'fulfilled' && localSearchResult.value?.success) {
+      const items = localSearchResult.value.data?.all || [];
+      searchResults.value = items;
+
+      if (items.length) {
+        await focusSearchItem(items[0]);
+      }
+    } else {
+      searchResults.value = [];
+    }
+  } catch (error) {
+    console.error('搜索失败', error);
+    searchResults.value = [];
+    searchModel.value = '';
+    searchSummary.value = '提问失败，请确认后端服务已启动，且大模型接口可访问。';
   } finally {
     searchLoading.value = false;
   }
@@ -741,6 +859,12 @@ onBeforeUnmount(() => {
   margin: 0;
   color: #35514a;
   line-height: 1.8;
+}
+
+.answer-meta {
+  margin: 0.65rem 0 0;
+  color: #6f665e;
+  font-size: 0.85rem;
 }
 
 .result-grid {

@@ -62,6 +62,19 @@ export const servicesAPI = {
   }
 };
 
+export const voiceAPI = {
+  chat: ({ message, context = [], systemPrompt = '' }) =>
+    requestJson('/voice/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message,
+        context,
+        systemPrompt
+      })
+    })
+};
+
 export const virtualGuideAPI = {
   getNearbyGuides: (latitude, longitude, maxDistance = 240) =>
     requestJson(

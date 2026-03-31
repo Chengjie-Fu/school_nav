@@ -5,6 +5,7 @@ import { Server } from 'socket.io';
 import attractionRoutes from './routes/attractions.js';
 import recommendationRoutes from './routes/recommendations.js';
 import voiceRoutes from './routes/voice.js';
+import deepseekVoiceRoutes from './routes/voice-deepseek.js';
 import adminRoutes from './routes/admin.js';
 import virtualGuideRoutes from './routes/virtual-guide.js';
 import routePlanRoutes from './routes/routes.js';
@@ -33,6 +34,7 @@ app.use('/uploads', express.static('uploads'));
 
 app.use('/api/attractions', attractionRoutes);
 app.use('/api/recommendations', recommendationRoutes);
+app.use('/api/voice', deepseekVoiceRoutes);
 app.use('/api/voice', voiceRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/virtual-guide', virtualGuideRoutes);
